@@ -1,0 +1,331 @@
+diff --git a/crates/rust-glass/Cargo.toml b/crates/rust-glass/Cargo.toml
+index 00122cd..dcde92a 100644
+--- a/crates/rust-glass/Cargo.toml
++++ b/crates/rust-glass/Cargo.toml
+@@ -20,6 +20,11 @@ cosmic-text = "0.19"
+ zeno = "0.3.3"
+ bytemuck = { version = "1.25", features = ["derive"] }
+ pollster = "1"
+-arboard = { version = "3", default-features = false }
+ unicode-segmentation = "1"
+ log = "0.4"
++
++# arboard (the desktop clipboard) has no Android backend; the Android host
++# owns the clipboard through the shell. Gate it to non-Android so the crate
++# cross-compiles (fork patch, see docs/decisions.md).
++[target.'cfg(not(target_os = "android"))'.dependencies]
++arboard = { version = "3", default-features = false }
+diff --git a/crates/rust-glass/src/app.rs b/crates/rust-glass/src/app.rs
+index 81e9b84..5d1eff0 100644
+--- a/crates/rust-glass/src/app.rs
++++ b/crates/rust-glass/src/app.rs
+@@ -22,6 +22,34 @@ pub use crate::gpu::{FrameStats, Quality};
+ use crate::gpu::{Gpu, Renderer};
+ use crate::input::{Event, Key, Modifiers};
+ 
++/// Desktop clipboard facade (fork patch, see docs/decisions.md).
++///
++/// Uses `arboard` where it has a backend (every desktop platform). On
++/// Android arboard has no backend, so the facade is a no-op stub and the
++/// Android shell owns the clipboard instead. The call sites in this module
++/// only call `new()` / `set_text` / `get_text` and swallow errors with
++/// `.ok()`, so both backends satisfy them unchanged.
++mod clipboard {
++    #[cfg(not(target_os = "android"))]
++    pub type Clipboard = arboard::Clipboard;
++
++    /// No-op clipboard for Android, where arboard is not available.
++    #[cfg(target_os = "android")]
++    pub struct Clipboard;
++    #[cfg(target_os = "android")]
++    impl Clipboard {
++        pub fn new() -> Result<Self, String> {
++            Err("clipboard unavailable on android".into())
++        }
++        pub fn set_text(&mut self, _s: impl AsRef<str>) -> Result<(), String> {
++            Ok(())
++        }
++        pub fn get_text(&mut self) -> Result<String, String> {
++            Err("clipboard unavailable on android".into())
++        }
++    }
++}
++
+ /// Timings of recent frames, passed to [`App::update`].
+ ///
+ /// `ui_ms`, `encode_ms`, `interval_ms` and `gpu.gpu_ms` are smoothed over
+@@ -195,7 +223,10 @@ impl Trace {
+ }
+ 
+ /// Runs one frame of UI code, again when sizes were guessed.
+-pub(crate) fn run_ui(
++///
++/// Public so that alternative window hosts (for example, Android, where the
++/// winit loop and `run` do not apply) can drive the same frame pipeline.
++pub fn run_ui(
+     ctx: &mut Context,
+     app: &mut dyn App,
+     info: &FrameInfo,
+@@ -241,7 +272,10 @@ struct Host<A: App> {
+     start: Instant,
+     last: Instant,
+     info: FrameInfo,
+-    clipboard: Option<arboard::Clipboard>,
++    /// Desktop clipboard. Android has no arboard backend, so it is a
++    /// no-op there (see `clipboard`) and the Android shell owns the
++    /// clipboard instead.
++    clipboard: Option<clipboard::Clipboard>,
+     redraw: bool,
+     was_animating: bool,
+     error: Option<String>,
+@@ -493,7 +527,7 @@ impl<A: App> Host<A> {
+             match c {
+                 HostCommand::Copy(s) => {
+                     if self.clipboard.is_none() {
+-                        self.clipboard = arboard::Clipboard::new().ok();
++                        self.clipboard = clipboard::Clipboard::new().ok();
+                     }
+                     if let Some(cb) = &mut self.clipboard {
+                         let _ = cb.set_text(s);
+@@ -663,7 +697,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
+                 if let Some(k) = self.key(&event.logical_key) {
+                     if k == Key::Char('v') && m.command {
+                         if self.clipboard.is_none() {
+-                            self.clipboard = arboard::Clipboard::new().ok();
++                            self.clipboard = clipboard::Clipboard::new().ok();
+                         }
+                         if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                             self.events.push(Event::Paste(t));
+diff --git a/crates/rust-glass/src/context.rs b/crates/rust-glass/src/context.rs
+index 78cd093..3947cd3 100644
+--- a/crates/rust-glass/src/context.rs
++++ b/crates/rust-glass/src/context.rs
+@@ -240,7 +240,7 @@ impl std::fmt::Debug for Waker {
+     }
+ }
+ 
+-pub(crate) struct ImageUpload {
++pub struct ImageUpload {
+     pub id: ImageId,
+     pub w: u32,
+     pub h: u32,
+@@ -256,7 +256,7 @@ pub struct Context {
+     pub input: Input,
+     /// Appearance and accessibility settings.
+     pub theme: Theme,
+-    pub(crate) paint: Paint,
++    pub paint: Paint,
+     /// Text layout and fonts.
+     pub text: TextEngine,
+     /// Seconds since the app started.
+@@ -280,8 +280,8 @@ pub struct Context {
+     pub cursor: Cursor,
+     /// Requests to the window host, handled after the frame.
+     pub host_commands: Vec<HostCommand>,
+-    pub(crate) uploads: Vec<ImageUpload>,
+-    pub(crate) removed_images: Vec<ImageId>,
++    pub uploads: Vec<ImageUpload>,
++    pub removed_images: Vec<ImageId>,
+     /// Caret of the focused text field, where an input method shows its
+     /// candidates. The field sets it every frame it has focus.
+     pub ime_area: Option<Rect>,
+@@ -352,13 +352,20 @@ impl Default for Context {
+ }
+ 
+ impl Context {
+-    /// Creates the state of a window with the default theme.
+-    pub fn new() -> Self {
++    /// Creates the state of a window with the default theme, seeding the
++    /// text engine with `font_data` (TTF/OTF bytes, e.g. `Inter`) before
++    /// its initial layout.
++    ///
++    /// On platforms without system fonts the text engine's construction-
++    /// time layout reaches the shaper with an empty font database and
++    /// panics ("no default font found") — so hosts there (F7) pass their
++    /// bundled interface font here. `new()` is the system-fonts-only case.
++    pub fn with_font_data(font_data: Vec<Vec<u8>>) -> Self {
+         Self {
+             input: Input::new(),
+             theme: Theme::default(),
+             paint: Paint::default(),
+-            text: TextEngine::new(),
++            text: TextEngine::with_font_data(font_data),
+             time: 0.0,
+             dt: 0.0,
+             frame: 0,
+@@ -405,6 +412,11 @@ impl Context {
+         }
+     }
+ 
++    /// Creates the state of a window with the default theme.
++    pub fn new() -> Self {
++        Self::with_font_data(Vec::new())
++    }
++
+     // ----- frame -----
+ 
+     /// Starts a frame of `size` points at `pixels_per_point`, `time` seconds after
+@@ -983,7 +995,7 @@ impl Context {
+ 
+     /// Feed measurements from the renderer. Returns true when a redraw would
+     /// look different.
+-    pub(crate) fn apply_stats(&mut self, stats: &[(u64, f32, f32)]) -> bool {
++    pub fn apply_stats(&mut self, stats: &[(u64, f32, f32)]) -> bool {
+         let mut changed = false;
+         for &(k, mean, dev) in stats {
+             if let Some(a) = self.adapt.get_mut(&k) {
+diff --git a/crates/rust-glass/src/gpu/mod.rs b/crates/rust-glass/src/gpu/mod.rs
+index f474288..81d7ba9 100644
+--- a/crates/rust-glass/src/gpu/mod.rs
++++ b/crates/rust-glass/src/gpu/mod.rs
+@@ -73,10 +73,20 @@ impl Gpu {
+         }))
+         .map_err(|e| format!("no graphics adapter: {e}"))?;
+         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
++        let mut limits = wgpu::Limits::default().using_resolution(adapter.limits());
++        // F8 fork patch (plan R1/D1): the Vulkan spec only guarantees
++        // `maxUniformBufferRange >= 16384`; emulators (ranchu ICD) report
++        // exactly that, so requiring the 65536 wgpu default makes
++        // `request_device` fail. This renderer's largest uniform buffer is
++        // MAX_PASSES * INFO_STRIDE = 64 * 256 = 16384, so clamping to the
++        // adapter's own limit loses nothing and keeps emulators + tight
++        // mobile ICDs working.
++        limits.max_uniform_buffer_binding_size =
++            limits.max_uniform_buffer_binding_size.min(adapter.limits().max_uniform_buffer_binding_size);
+         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+             label: Some("rust-glass"),
+             required_features: features,
+-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
++            required_limits: limits,
+             memory_hints: wgpu::MemoryHints::MemoryUsage,
+             ..Default::default()
+         }))
+diff --git a/crates/rust-glass/src/lib.rs b/crates/rust-glass/src/lib.rs
+index 830df56..bd9c453 100644
+--- a/crates/rust-glass/src/lib.rs
++++ b/crates/rust-glass/src/lib.rs
+@@ -41,7 +41,7 @@ pub mod app;
+ pub mod color;
+ pub mod context;
+ pub mod geometry;
+-pub(crate) mod gpu;
++pub mod gpu;
+ pub mod headless;
+ pub mod icon;
+ pub mod input;
+diff --git a/crates/rust-glass/src/paint.rs b/crates/rust-glass/src/paint.rs
+index 1270f8f..37e343f 100644
+--- a/crates/rust-glass/src/paint.rs
++++ b/crates/rust-glass/src/paint.rs
+@@ -13,7 +13,7 @@ use crate::text::{TextEngine, TextLayout};
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy, Pod, Zeroable, Debug)]
+-pub(crate) struct ShapeInst {
++pub struct ShapeInst {
+     pub rect: [f32; 4],
+     pub uv: [f32; 4],
+     pub color: [f32; 4],
+@@ -30,7 +30,7 @@ pub(crate) struct ShapeInst {
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy, Pod, Zeroable, Debug)]
+-pub(crate) struct MaskInst {
++pub struct MaskInst {
+     pub rect: [f32; 4],
+     pub radius: [f32; 2],
+     pub power: f32,
+@@ -43,7 +43,7 @@ pub(crate) struct MaskInst {
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy, Pod, Zeroable, Debug)]
+-pub(crate) struct GShapeInst {
++pub struct GShapeInst {
+     pub center: [f32; 2],
+     pub half: [f32; 2],
+     pub radius: [f32; 2],
+@@ -54,7 +54,7 @@ pub(crate) struct GShapeInst {
+ 
+ #[repr(C)]
+ #[derive(Clone, Copy, Pod, Zeroable, Debug)]
+-pub(crate) struct GlassInst {
++pub struct GlassInst {
+     pub bounds: [f32; 4],
+     pub clip: [f32; 4],
+     pub tint: [f32; 4],
+@@ -109,13 +109,13 @@ const LINE: u32 = 5;
+ pub struct ImageId(pub u32);
+ 
+ #[derive(Clone, Copy, Debug)]
+-pub(crate) enum Cmd {
++pub enum Cmd {
+     Shapes { start: u32, end: u32, image: ImageId },
+     Glass { index: u32, probe: u32 },
+ }
+ 
+ #[derive(Default)]
+-pub(crate) struct LayerList {
++pub struct LayerList {
+     pub shapes: Vec<ShapeInst>,
+     pub glasses: Vec<(GlassInst, Option<u64>)>,
+     /// (is_glass, index, image)
+@@ -124,7 +124,7 @@ pub(crate) struct LayerList {
+ 
+ /// Flattened frame, consumed by the renderer.
+ #[derive(Default)]
+-pub(crate) struct DrawData {
++pub struct DrawData {
+     pub shapes: Vec<ShapeInst>,
+     pub glasses: Vec<GlassInst>,
+     pub gshapes: Vec<GShapeInst>,
+@@ -140,7 +140,7 @@ pub(crate) struct DrawData {
+ }
+ 
+ #[derive(Default)]
+-pub(crate) struct Paint {
++pub struct Paint {
+     pub ppp: f32,
+     pub layers: Vec<LayerList>,
+     pub data: DrawData,
+diff --git a/crates/rust-glass/src/text.rs b/crates/rust-glass/src/text.rs
+index d19b854..8d1626b 100644
+--- a/crates/rust-glass/src/text.rs
++++ b/crates/rust-glass/src/text.rs
+@@ -255,8 +255,21 @@ impl Default for TextEngine {
+ impl TextEngine {
+     /// Loads the system fonts and picks the interface font of the platform.
+     pub fn new() -> Self {
++        Self::with_font_data(Vec::new())
++    }
++
++    /// Constructs the engine loading system fonts *plus* `font_data`
++    /// (RGBA/TTF/OTF bytes) before the initial text shape.
++    ///
++    /// `new()` is the system-fonts-only case. Hosts with no system fonts
++    /// (Android, F7) use this to seed the interface font so the initial
++    /// shape the buffer performs at construction has a face to resolve.
++    pub fn with_font_data(font_data: Vec<Vec<u8>>) -> Self {
+         let mut db = fontdb::Database::new();
+         db.load_system_fonts();
++        for data in font_data {
++            db.load_font_data(data);
++        }
+         let has =
+             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
+         let pick =
+@@ -324,6 +337,15 @@ impl TextEngine {
+         self.layouts.len()
+     }
+ 
++    /// Number of faces registered in the font database.
++    ///
++    /// For host diagnostics after [`Self::add_font`]: 0 means the load
++    /// registered nothing (an empty database makes the next layout panic
++    /// in the shaper).
++    pub fn face_count(&self) -> usize {
++        self.fonts.db().len()
++    }
++
+     pub(crate) fn begin_frame(&mut self, ppp: f32, time: f64) {
+         self.frame += 1;
+         self.time = time;
