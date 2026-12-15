@@ -1,0 +1,24 @@
+# Build outputs
+**/target/
+app/android/build/
+app/proof/captures/
+
+# Downloaded fonts are re-fetchable, but keep them (OFL, ~1.7 MB total).
+
+# Machine-specific cross-compile config (absolute NDK paths).
+# build-apk.sh sets the equivalent env vars, so this is local-only.
+app/rust/.cargo/
+
+# Keystores & local secrets
+*.keystore
+!.android/debug.keystore
+
+# Editor / OS noise
+*.iml
+.idea/
+.DS_Store
+*.swp
+
+# Nested vendored fork: track its sources as normal files; keep its own
+# git metadata local (fork diff is also captured in rust-glass-fork.patch).
+rust-glass/.git/

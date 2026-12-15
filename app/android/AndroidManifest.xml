@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.glasshome"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+
+    <uses-feature android:glEsVersion="0x00030000" />
+
+    <!-- D3: app-only role. Not the system home. No special permissions:
+         launching other apps by explicit intent needs none. -->
+
+    <application
+        android:label="GlassHome"
+        android:allowBackup="false"
+        android:hardwareAccelerated="true">
+
+        <!-- P0 architecture (plan §3, docs/decisions.md): the framework's
+             NativeActivity loads libmain.so and dlsym's
+             ANativeActivity_onCreate (android-activity glue), which calls
+             Rust's android_main. Zero Java/Kotlin compiled. -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="main" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

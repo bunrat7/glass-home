@@ -1,0 +1,33 @@
+[package]
+name = "glasshome-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# `android.app.NativeActivity` (AOSP NativeActivity.java: "String libname =
+# \"main\";") loads `libmain.so` and dlsym's `ANativeActivity_onCreate`,
+# which `android-activity` provides and which calls our `android_main`.
+# winit's Android docs mandate this same layout.
+name = "main"
+crate-type = ["cdylib"]
+
+[dependencies]
+# wgpu features must match rust-glass's manifest (it builds its Gpu/Renderer
+# against these): vulkan is the D1 primary; gles is the documented fallback.
+rust-glass = { path = "../../rust-glass/crates/rust-glass" }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "gles", "wgsl"] }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# winit's Android backend builds against android-activity and requires one
+# of its features ("native-activity" here, per winit's `android-native-activity`)
+# to be enabled by the final binary. We *use* it: it dlsym's this cdylib's
+# `ANativeActivity_onCreate` and hands Rust the ANativeWindow + structured
+# input events (host::entry).
+android-activity = { version = "0.6", default-features = false, features = ["native-activity"] }
+# raw-window-handle 0.6: AndroidNdkWindowHandle target for the wgpu surface
+# (host::surface).
+raw-window-handle = "0.6"
+# log -> logcat (P0 debugging; P4 keeps it).
+android_logger = "0.14"
