@@ -47,21 +47,21 @@ WIN_APK="$(cygpath -w "$APK")"
 powershell -NoProfile -Command "& '$(cygpath -w "${BT%/}/apksigner.bat")' verify --print-certs '$WIN_APK'" \
   || { echo "signature check failed" >&2; exit 1; }
 
-CHECKSUMS="$(sha256sum "$APK" | sed 's|app/android/build/universal/|GlassHome-|')"
+ASSET_NAME="$(basename "$APK")"
+CHECKSUMS="$(printf '%s  %s\n' "$(sha256sum "$APK" | awk '{print $1}')" "$ASSET_NAME")"
 echo "==> checksum: $CHECKSUMS"
 
 # ---------------------------------------------------------------- notes
 NOTES_FILE="docs/releases/${VERSION}.md"
 [ -f "$NOTES_FILE" ] || { echo "missing release notes $NOTES_FILE" >&2; exit 1; }
 # Sync the notes' checksum to the exact artifact being published:
-NEW_LINE="$(sha256sum "$APK" | sed "s|app/android/build/universal/|GlassHome-|")"
-python - "$NOTES_FILE" "$NEW_LINE" <<'PY'
+python - "$NOTES_FILE" "$CHECKSUMS" <<'PY'
 import re, sys
 path, new_line = sys.argv[1], sys.argv[2]
 text = open(path, encoding="utf-8").read()
-# Replace the line inside the single-fenced "Checksums" code block.
-text = re.sub(r"^(?P<line>[0-9a-f]{64}\s+GlassHome-.*\.apk)\s*$",
-              new_line, text, flags=re.M)
+# Replace the single checksum line (64-hex digest + .apk filename).
+text = re.sub(r"^[0-9a-f]{64}\s+\S+\.apk\s*$",
+              lambda m: new_line, text, flags=re.M)
 open(path, "w", encoding="utf-8").write(text)
 print("notes checksum ->", new_line)
 PY
@@ -96,14 +96,22 @@ print(json.dumps({
 PY
 )" \
   "$REPO_API/releases")"
-UPLOAD_URL="$(python -c "import json,sys; print(json.loads(sys.argv[1])['upload_url'])" \
-  "$RELEASE_JSON")"
+# The upload_url is a JSON:API template: .../releases/{id}/assets{?name,label}
+# Expand it to a concrete asset URL by appending ?name=<basename>.
+UPLOAD_URL="$(python - "$RELEASE_JSON" "$ASSET_NAME" <<'PY'
+import json, re, sys
+tpl = json.loads(sys.argv[1])['upload_url']
+name  = sys.argv[2]
+base  = tpl.split('{', 1)[0]                       # drop the {…} template
+print(f"{base}?name={name}")
+PY
+)"
 echo "==> uploading $APK as release asset"
 curl -sfS -X POST \
   -H "Authorization: token $(tr -d '[:space:]' < "$PAT_FILE")" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @"$APK" \
-  "$(printf '%s' "$UPLOAD_URL" | sed 's/{.*}//')"
+  "$UPLOAD_URL"
 unset PAT_FILE
 
 echo "==> ${VERSION} published (pre-release). Assets:"
