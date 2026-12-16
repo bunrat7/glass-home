@@ -12,11 +12,11 @@
 #     `gh` CLI keyring.
 #
 # Usage:
-#   bash scripts/release.sh [version]   # default: v0.2.0
+#   bash scripts/release.sh [version]   # default: v0.1
 #
 set -euo pipefail
 
-VERSION="${1:-v0.2.0}"
+VERSION="${1:-v0.1}"
 cd "$(dirname "$0")/.."
 
 KEYSTORE="${GLASSHOME_KEYSTORE:-C:/Users/bunra/.t3/userdata/secrets/glasshome-release.jks}"

@@ -116,7 +116,7 @@ What remains for P0 is only proving the wgpu surface drives a real
 shell (`app/android`) are scaffolded and cross-compile via the NDK, no
 winit.
 
-## v0.2.0 on-device verification (2026-12-16)
+## v0.1 on-device verification (2026-12-16)
 
 ### The emulator's default SwiftShader Vulkan path starves on WSI
 
@@ -178,7 +178,7 @@ emulator.exe -avd metube_test -no-window -no-audio -gpu host -no-boot-anim
 - Frames latch in ~1–2 s (vs the unusable starved path); the full
   onboarding flow, home screen, marker persistence and replay were all
   verified visually on this rig (evidence: `docs/evidence/onboarding-1..4.png`,
-  `onboarding-done.png`, `onboarding-replay.png`, `home-0.2.0.png`).
+  `onboarding-done.png`, `onboarding-replay.png`, `home-0.1.png`).
 
 **Updated D1 position: Vulkan first, confirmed end-to-end on the
 emulator via the host GPU rig. The GLES fallback is infeasible on the
