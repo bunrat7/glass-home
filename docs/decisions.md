@@ -73,8 +73,34 @@ panic gone.
 
 ## D2 / D3
 
-Not reached yet. D3 defaults to "app-only" (no ROM work). D2's rounded-rect
-default is held until P3.
+D3 settled as **app-only** (no ROM work): GlassHome does not replace the
+launcher; onboarding says exactly that. D2's rounded-rect default is held
+until P3.
+
+## D1 resolution — emulator Vulkan WSI starvation, GLES dead end, `-gpu host` rig
+
+Recorded 2026-12-16 after the v0.2.0 on-device verification run:
+
+- The AVD's default GPU setting (gfxstream in-process SwiftShader) **cannot
+  drive a wgpu Vulkan swapchain for continuous rendering**: the surface
+  attaches but no frames ever present (SwiftShader's Vulkan WSI path
+  starves; negative-latency/present-mode tweaks don't help, and
+  swapchain-recreate trips gfxstream #227 and takes the renderer down).
+- The documented **GLES fallback is infeasible on this emulator**: the
+  SwiftShader GL translator exposes only a downlevel GLES 3.0 adapter —
+  no compute, no SSBOs, 16 KB uniform cap — and `request_device` rejects
+  it (`max_compute_workgroups_per_dimension` 65535 vs allowed 0). All
+  GLES experiments and temp diagnostics were reverted; the tree is
+  Vulkan-only again.
+- **The working test rig is the emulator launched with `-gpu host`**:
+  gfxstream then uses the host's AMD Radeon 780M (Vulkan 1.4), the app
+  attaches and renders live (`gpu: AMD Radeon(TM) 780M (Vulkan)` in
+  logcat). All visual evidence for v0.2.0 was captured on this rig.
+  Never kill/relaunch that emulator without user consent; stop both
+  `emulator.exe` and `qemu-system-x86_64-headless.exe` when stopping it.
+
+Full detail and evidence links: `docs/D1-gpu-backend.md` §"v0.2.0
+on-device verification".
 
 ## R1 outcome (recorded 2026-12-16, before the device run)
 

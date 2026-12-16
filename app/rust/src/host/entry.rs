@@ -21,34 +21,7 @@ use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use rust_glass::input::Event;
 
 use crate::host::AndroidHost;
-
-/// P0 stub app: one glass panel with a tappable prominent button — the
-/// plan's P0 exit criterion, rendered through the Android pipeline.
-/// P2 replaces this with `Launcher` (§3 launcher/).
-mod app {
-    use rust_glass::app::{App, FrameInfo};
-    use rust_glass::context::Context;
-    use rust_glass::prelude::*;
-
-    pub struct P0;
-
-    impl App for P0 {
-        fn update(&mut self, ctx: &mut Context, _info: &FrameInfo) {
-            let screen = ctx.screen;
-            ctx.background()
-                .gradient(screen.expand(64.0), 0.0, Color::INDIGO, Color::ORANGE, vec2(0.5, 0.5));
-            let panel = Rect::from_center_size(screen.center(), vec2(320.0, 220.0));
-            rust_glass::widgets::panel::Panel::new("main", panel)
-                .padding(22.0)
-                .show(ctx, |ui| {
-                    ui.heading("GlassHome P0");
-                    if ui.prominent_button("Launch").clicked() {
-                        log::info!("P0 glass button tapped on device");
-                    }
-                });
-        }
-    }
-}
+use crate::ui::{GlassHome, MARKER};
 
 /// `android-activity`'s Rust-ABI entry (native-activity feature).
 ///
@@ -86,7 +59,10 @@ fn android_main(app: AndroidApp) {
     log::info!("GlassHome android_main started");
 
     let mut host = AndroidHost::new();
-    let mut ui_app = app::P0;
+    // The onboarding marker lives in the app's private data directory, so it
+    // survives relaunches and reinstalls but is wiped by "clear storage".
+    let marker = app.internal_data_path().map(|dir| dir.join(MARKER));
+    let mut ui_app = GlassHome::new(marker);
     let mut events: Vec<Event> = Vec::new();
     let mut destroyed = false;
 

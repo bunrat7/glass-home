@@ -3,14 +3,21 @@
 An iOS-style Liquid Glass home screen for Android, built on
 [rust-glass](https://github.com/MasterKPG/rust-glass) v0.4.0 + wgpu 30 —
 execution plan in the handoff document (`glasshome_plan.pdf`), status
-below. **P0 (surface spike) is PASSED on the x86_64 emulator** (2026-12-16).
+below.
+
+**v0.2.0 is the first public release**: a release-signed, installable
+universal APK (arm64-v8a + x86_64) with a 4-page first-run onboarding
+that truthfully states every Android setting/permission involved. See
+`docs/releases/v0.2.0.md` and the [GitHub
+Releases](https://github.com/bunrat7/glass-home/releases) page.
 
 ## Status
 
 | Phase | State | Notes |
 |---|---|---|
-| P0 surface spike | ✅ passed (emulator) | glass panel renders on-device; Launch button tap fires the rust-glass click handler. See `docs/D1-gpu-backend.md` + `docs/evidence/` |
-| P0 ≥30 fps | ⏳ deferred (D5) | needs a real Adreno/Mali phone; SwiftShader reports no GPU timings |
+| P0 surface spike | ✅ passed (emulator) | glass panel renders on-device; button tap fires the rust-glass click handler. See `docs/D1-gpu-backend.md` + `docs/evidence/` |
+| P0 ≥30 fps | ⏳ deferred (D5) | needs a real Adreno/Mali phone; the emulator's SwiftShader path can't drive the swapchain (now tested via `-gpu host`) |
+| v0.2.0 release | ✅ published | first installable release: signed universal APK + truthful onboarding. `docs/releases/v0.2.0.md` |
 | P1 host hardening | next | two-finger Scroll + momentum (F3/F9), rotation hot-plug, kill/resume budget, back-key confirm |
 | P2–P5 | not started | launcher grid, iOS visual language, hardening, stretch |
 
@@ -40,13 +47,31 @@ adb logcat | grep -E "main::host|frame:|P0 glass|attached|attach failed"
 On a real phone (aarch64): `bash app/android/build-apk.sh aarch64` and add
 the `aarch64-linux-android` rustup target. Toolchain details: `TOOLCHAIN.md`.
 
+## Release builds (signed, universal)
+
+```bash
+bash app/android/build-apk.sh universal        # -> build/universal/GlassHome-universal.apk
+# release-signed when GLASSHOME_KEYSTORE is set (kept outside the repo;
+# passphrase in a sidecar file), otherwise debug-signed:
+GLASSHOME_KEYSTORE=/path/to/glasshome-release.jks \
+GLASSHOME_KEYSTORE_ALIAS=glasshome \
+GLASSHOME_KEYSTORE_PASS=<pass> \
+bash app/android/build-apk.sh universal
+```
+
+Cut a release: `bash scripts/release.sh` (build + sign + checksum +
+tag + GitHub release). Release v0.2.0 notes: `docs/releases/v0.2.0.md`.
+
 ## Open decisions (need the human)
 
 - **D5** — P0 was proven on the x86_64 *emulator* (SwiftShader Vulkan).
   The real target (Xiaomi HyperOS, Adreno/Mali, aarch64) still needs a
   device for the F10 frame-rate budget and the vulkan-on-real-ICD check.
-- **D2/D3** — icon shape (squircle vs rounded-rect) and launcher role are
-  held for P3/P2; D3 defaults to app-only (no ROM work).
+  (The emulator's stock SwiftShader GPU now starves on Vulkan WSI —
+  v0.2.0 was verified with `-gpu host`; see `docs/D1-gpu-backend.md`.)
+- **D2/D3** — icon shape (squircle vs rounded-rect) is held for P3. D3
+  is settled as app-only (no ROM work): GlassHome does not replace the
+  launcher, and onboarding says exactly that.
 
 ## Known device-side fixes (fork patches, all in `rust-glass-fork.patch`)
 

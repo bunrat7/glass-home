@@ -116,3 +116,74 @@ What remains for P0 is only proving the wgpu surface drives a real
 shell (`app/android`) are scaffolded and cross-compile via the NDK, no
 winit.
 
+## v0.2.0 on-device verification (2026-12-16)
+
+### The emulator's default SwiftShader Vulkan path starves on WSI
+
+With the AVD at its default GPU setting (gfxstream's in-process software
+rendering), the P0 panel attached but **never received a rendered
+frame**: logcat shows `request_device` succeeding against
+`SwiftShader Device (LLVM 10.0.0)`, then nothing — no frame callbacks
+completing. The swapchain is created, presents are submitted, but the
+guest never gets a usable present:
+
+- **Negative latency / present-mode tweaks:** tried switching
+  `vkSurfaceFormat` and present modes on the gfxstream Vulkan ICD; no
+  change — the starvation is on the guest side of the WSI boundary, not
+  the app's present path.
+- **gfxstream #227 hazard:** recreating the swapchain after the
+  starvation hits (size/format change) trips the known gfxstream
+  "swapchain recreate" bug (gfxstream issue #227) and takes the
+  renderer down. So the failure mode is sticky, not recoverable in-app.
+
+Conclusion: **the in-process SwiftShader Vulkan ICD is not a usable
+Vulkan-WSI test rig for rust-glass.** It proved the surface/swapchain
+*creation* path (P0 passed because the panel composited on the
+*host-side* capture at the time), but continuous app-driven rendering
+on the display requires a hardware GPU behind gfxstream.
+
+### GLES fallback: infeasible on this emulator (recorded dead end)
+
+Before giving up, the wgpu `gles` backend (SwiftShader's GL translator)
+was tried as the documented fallback:
+
+- The translator exposes only a **downlevel GLES 3.0 adapter**: no
+  compute shaders, no storage buffers (SSBOs), and a
+  `max_uniform_buffer_binding_size` cap of **16 KB**.
+- `request_device` fails immediately:
+  `Limit 'max_compute_workgroups_per_dimension' value 65535 is better
+  than allowed 0` — rust-glass's glass pipeline needs compute + SSBOs;
+  they simply do not exist on this adapter.
+- The 16 KB uniform cap would have been survivable (the `Gpu::new`
+  clamp already handles it); the missing compute/SSBOs are not.
+
+All GLES experiments and temporary diagnostics were reverted; the tree
+(`rust-glass/crates/rust-glass/Cargo.toml`, `gpu/mod.rs`,
+`host/surface.rs`, `host/mod.rs`, `host/entry.rs`) is back to the
+Vulkan-only configuration. **Vulkan stays the Android backend.**
+
+### Working test rig: emulator with `-gpu host`
+
+Relaunching the AVD with host GPU acceleration fixes everything:
+
+```
+emulator.exe -avd metube_test -no-window -no-audio -gpu host -no-boot-anim
+```
+
+- gfxstream now forwards to the **host's AMD Radeon 780M (Vulkan 1.4,
+  integrated)** instead of in-process SwiftShader.
+- Logcat: `main::host::entry: attached 1080x2400 @ 2.625 ppp;
+  gpu: AMD Radeon(TM) 780M (Vulkan)` — the app attaches and renders
+  live.
+- Frames latch in ~1–2 s (vs the unusable starved path); the full
+  onboarding flow, home screen, marker persistence and replay were all
+  verified visually on this rig (evidence: `docs/evidence/onboarding-1..4.png`,
+  `onboarding-done.png`, `onboarding-replay.png`, `home-0.2.0.png`).
+
+**Updated D1 position: Vulkan first, confirmed end-to-end on the
+emulator via the host GPU rig. The GLES fallback is infeasible on the
+x86_64 emulator (no compute/SSBOs in the downlevel GL adapter); it
+remains only as a theoretical fallback for devices whose Vulkan ICD
+misbehaves but whose GL stack supports compute — no such emulator
+configuration exists here.**
+

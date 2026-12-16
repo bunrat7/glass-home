@@ -8,6 +8,7 @@
 //! glass button.
 
 pub mod host;
+pub mod ui;
 
 // The launcher and its widgets (P2): impl App for Launcher, LaunchIcon,
 // Dock, PageIndicator, JiggleMode (plan §3).
