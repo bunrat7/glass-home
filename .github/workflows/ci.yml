@@ -1,0 +1,54 @@
+# GlassHome CI.
+#
+# "Build everything" is here in four cheap, deterministic checks:
+#   patch     — rust-glass-fork.patch is in sync with the vendored tree AND
+#               still applies to pristine upstream v0.4.0
+#   desktop   — the patched fork + the pipeline proof type-check on the host
+#   android   — glasshome-core type-checks for both shipping ABIs
+#
+# Full .so link + APK assembly is `app/android/build-apk.sh` (needs the NDK;
+# kept out of CI on purpose — one machine, one NDK version, see TOOLCHAIN.md).
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  patch-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: patch reverse-applies to the vendored tree (tree == upstream + patch)
+        run: cd rust-glass && git apply --reverse --check ../rust-glass-fork.patch
+      - name: patch applies to pristine upstream v0.4.0
+        run: |
+          git clone -q --depth 1 -b v0.4.0 https://github.com/MasterKPG/rust-glass /tmp/rg-upstream
+          cd /tmp/rg-upstream && git apply --check "$GITHUB_WORKSPACE/rust-glass-fork.patch"
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: patched rust-glass type-checks on desktop
+        working-directory: rust-glass
+        run: cargo check --quiet -p rust-glass
+      - name: pipeline proof (full frame pipeline + fork patches) type-checks
+        working-directory: app/proof
+        run: cargo check --quiet
+
+  android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-linux-android, aarch64-linux-android]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add ${{ matrix.target }}
+      - name: glasshome-core type-checks for ${{ matrix.target }}
+        working-directory: app/rust
+        run: cargo check --quiet --target ${{ matrix.target }}

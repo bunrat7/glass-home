@@ -175,9 +175,10 @@ fn android_main(app: AndroidApp) {
         }
         // P0 fps readout (exit criterion: ≥30 fps while animating, F10).
         // The frame timings live in `host.info`; log the last-frame and
-        // smoothed numbers when the loop was animating.
+        // smoothed numbers when the loop was animating. `debug!` so the
+        // normal logcat stays quiet; the P0 spike was traced at Info.
         if n > 0 || keep {
-            log::info!(
+            log::debug!(
                 "frame: settled after {n} extra frame(s); last={:?} ui={:.2}ms gpu={:?}ms",
                 host.info.last.gpu_ms,
                 host.info.ui_ms,
@@ -213,7 +214,7 @@ fn drain_input(app: &AndroidApp, events: &mut Vec<Event>, ppp: f32) {
             _ => InputStatus::Unhandled,
         }
     });
-    log::info!("drain_input: {n} event(s) @ {ppp} ppp");
+    log::debug!("drain_input: {n} event(s) @ {ppp} ppp");
 }
 
 /// A `MotionEvent` -> rust-glass `Event` sequence, primary pointer only
@@ -226,13 +227,13 @@ fn push_motion(m: &MotionEvent, out: &mut Vec<Event>, ppp: f32) {
     let y = p.y() / ppp;
     match m.action() {
         MotionAction::Down => {
-            log::info!("push_motion: down at ({x:.0}, {y:.0}) pt");
+            log::debug!("push_motion: down at ({x:.0}, {y:.0}) pt");
             out.push(Event::PointerMoved(rust_glass::geometry::vec2(x, y)));
             out.push(Event::PointerDown);
         }
         MotionAction::Move => out.push(Event::PointerMoved(rust_glass::geometry::vec2(x, y))),
         MotionAction::Up => {
-            log::info!("push_motion: up");
+            log::debug!("push_motion: up");
             out.push(Event::PointerUp);
         }
         MotionAction::Cancel => {

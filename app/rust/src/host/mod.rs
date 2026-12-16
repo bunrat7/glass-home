@@ -43,7 +43,7 @@ pub struct AndroidHost {
 
 impl AndroidHost {
     pub fn new() -> Self {
-        log::info!("host: new() begin");
+        log::debug!("host: new() begin");
         // F7 font seam: Android has no system fonts, and `TextEngine`'s
         // construction-time initial shape panics on an empty font
         // database ("no default font found", cosmic shape.rs:316). Seed
